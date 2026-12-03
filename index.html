@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hệ Thống Bình Chọn Trực Tuyến</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    @keyframes pulseVote {
+      0% { transform: scale(1); }
+      40% { transform: scale(1.06); }
+      100% { transform: scale(1); }
+    }
+    .vote-pop {
+      animation: pulseVote 0.35s ease-out;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Thanh đầu trang -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <h1 class="text-xl sm:text-2xl font-bold text-indigo-700">Bình Chọn Trực Tuyến</h1>
+          <span id="syncBadge" class="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+            <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+            Chế độ máy/trình duyệt này
+          </span>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+          Tổng số thí sinh: <strong id="totalCandidates" class="text-slate-700">0</strong> • Tổng lượt bình chọn: <strong id="totalVotes" class="text-indigo-600">0</strong>
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="openConfigModal()" class="px-3.5 py-2 text-sm font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition">
+          Cấu hình đa thiết bị (Firebase)
+        </button>
+        <button onclick="openAddModal()" class="px-3.5 py-2 text-sm font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-sm">
+          + Thêm danh sách
+        </button>
+        <button onclick="resetVotes()" class="px-3.5 py-2 text-sm font-medium rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition">
+          Đặt lại phiếu
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Nội dung chính -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Cột trái: Danh sách bình chọn -->
+    <section class="lg:col-span-8 space-y-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <input
+          id="searchInput"
+          type="text"
+          oninput="renderAll()"
+          placeholder="Tìm tên học sinh..."
+          class="w-full sm:w-72 px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <div class="flex items-center gap-2 text-sm">
+          <span class="text-slate-500">Sắp xếp:</span>
+          <select id="sortSelect" onchange="renderAll()" class="px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="default">Mặc định (theo danh sách)</option>
+            <option value="votesDesc">Phiếu cao đến thấp</option>
+            <option value="nameAsc">Tên A → Z</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="candidatesGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5"></div>
+    </section>
+
+    <!-- Cột phải: Bảng xếp hạng & kết quả trực tiếp -->
+    <aside class="lg:col-span-4 space-y-4">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm sticky top-24">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-base font-bold text-slate-800">Kết Quả Bình Chọn Trực Tiếp</h2>
+          <span class="text-xs text-emerald-600 font-medium bg-emerald-50 px-2 py-0.5 rounded">Realtime</span>
+        </div>
+        <div id="leaderboardList" class="space-y-3 max-h-[70vh] overflow-y-auto pr-1"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Modal Thêm danh sách giống ảnh -->
+  <div id="addModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-800">Thêm Danh Sách Học Sinh</h3>
+        <button onclick="closeAddModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
+      </div>
+      <p class="text-sm text-slate-500">Nhập mỗi tên học sinh trên một dòng (có thể copy dán trực tiếp từ bảng hoặc Excel).</p>
+      <textarea
+        id="bulkNamesTextarea"
+        rows="9"
+        placeholder="Ví dụ:&#10;Lê Gia Bảo&#10;Thạch Lê Ngọc Bích&#10;Nguyễn Bảo Châu"
+        class="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      ></textarea>
+      <div class="flex items-center justify-between pt-2">
+        <button onclick="restoreDefaultList()" class="text-xs font-medium text-indigo-600 hover:underline">
+          Khôi phục 42 tên mặc định từ ảnh
+        </button>
+        <div class="flex gap-2">
+          <button onclick="closeAddModal()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 hover:bg-slate-50">Hủy</button>
+          <button onclick="addBulkNames()" class="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">Lưu danh sách</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Cấu hình Firebase cho nhiều thiết bị -->
+  <div id="configModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-800">Kết Nối Firebase Để Nhiều Thiết Bị Cùng Bình Chọn</h3>
+        <button onclick="closeConfigModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">&times;</button>
+      </div>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        Dán đoạn <code>firebaseConfig</code> (hoặc JSON cấu hình) từ Firebase Realtime Database để mọi điện thoại/máy tính cùng xem và bình chọn chung một bảng kết quả.
+      </p>
+      <textarea
+        id="firebaseConfigInput"
+        rows="7"
+        placeholder='{&#10;  "apiKey": "...",&#10;  "authDomain": "...",&#10;  "databaseURL": "https://ten-project-default-rtdb.firebaseio.com",&#10;  "projectId": "..."&#10;}'
+        class="w-full p-3 text-xs font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      ></textarea>
+      <div class="flex items-center justify-between pt-2">
+        <button onclick="disconnectFirebase()" class="text-xs font-medium text-rose-600 hover:underline">
+          Ngắt kết nối Firebase
+        </button>
+        <div class="flex gap-2">
+          <button onclick="closeConfigModal()" class="px-4 py-2 text-sm rounded-lg border border-slate-300 hover:bg-slate-50">Đóng</button>
+          <button onclick="saveFirebaseConfig()" class="px-4 py-2 text-sm font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">Kết nối & Đồng bộ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_NAMES = [
+      "Lê Gia Bảo",
+      "Thạch Lê Ngọc Bích",
+      "Nguyễn Bảo Châu",
+      "Đặng Thị Kim Cương",
+      "Đào Thị Kiều Duyên",
+      "Nguyễn Thị Duyên",
+      "Lê Thị Trúc Đào",
+      "Lâm Ngô Quốc Hào",
+      "Lê Thị Ngọc Hân",
+      "Nguyễn Thị Ngọc Hân",
+      "Trần Huỳnh Bảo Hân",
+      "Mang Quốc Huy",
+      "Phan Tấn Khang",
+      "Lê Anh Kiệt",
+      "Huỳnh Thị Ngọc Lam",
+      "Nguyễn Võ Bảo Lâm",
+      "Trần Gia Linh",
+      "Thái Hoàng Long",
+      "Lê Thị Kiều My",
+      "Nguyễn Quốc Nghĩa",
+      "Lê Hồng Ngọc",
+      "Nguyễn Thị Bích Ngọc",
+      "Bùi Thảo Như",
+      "Nguyễn Thị Phụng",
+      "Võ Minh Thái",
+      "Trần Phương Thảo",
+      "Phạm Huỳnh Ngọc Thi",
+      "Nguyễn Phú Thịnh",
+      "Bùi Thị Ngọc Tho",
+      "Nguyễn Đặng Anh Thư",
+      "Trần Ngô Thanh Tiên",
+      "Thái Ngọc Trân",
+      "Nguyễn Minh Triết",
+      "Đặng Thị Thanh Trúc",
+      "Huỳnh Lê Mộng Tuyền",
+      "Nguyễn Gia Tường",
+      "Nguyễn Thị Nhã Uyên",
+      "Võ Thị Thu Vân",
+      "Nguyễn Thế Vinh",
+      "Nguyễn Thảo Vy",
+      "Nguyễn Thị Tường Vy",
+      "Lê Thị Kim Xuyến"
+    ];
+
+    const STORAGE_KEY = "voting_app_data_v1";
+    const FB_CONFIG_KEY = "voting_app_firebase_config_v1";
+    const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("voting_sync_channel") : null;
+
+    let dbRef = null;
+    let lastPoppedId = null;
+
+    function createInitialState() {
+      return {
+        candidates: DEFAULT_NAMES.map((name, idx) => ({
+          id: "hs_" + (idx + 1) + "_" + Math.random().toString(36).slice(2, 6),
+          name,
+          votes: 0
+        }))
+      };
+    }
+
+    let state = loadLocalState();
+
+    function loadLocalState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
+            return parsed;
+          }
+        }
+      } catch (e) {}
+      const init = createInitialState();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(init));
+      return init;
+    }
+
+    function saveLocalState(broadcast = true) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (broadcast && channel) {
+        channel.postMessage({ type: "STATE_UPDATE", payload: state });
+      }
+    }
+
+    function syncStateToCloudOrLocal() {
+      saveLocalState(true);
+      if (dbRef) {
+        dbRef.set(state);
+      }
+    }
+
+    function initFirebaseFromStorage() {
+      const rawCfg = localStorage.getItem(FB_CONFIG_KEY);
+      if (!rawCfg) {
+        updateSyncBadge(false);
+        return;
+      }
+      try {
+        const config = JSON.parse(rawCfg);
+        if (!firebase.apps.length) {
+          firebase.initializeApp(config);
+        }
+        const db = firebase.database();
+        dbRef = db.ref("onlineVotingRoom/state");
+        updateSyncBadge(true);
+
+        dbRef.on("value", (snapshot) => {
+          const remoteData = snapshot.val();
+          if (remoteData && Array.isArray(remoteData.candidates)) {
+            state = remoteData;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            renderAll();
+          } else {
+            dbRef.set(state);
+          }
+        });
+      } catch (err) {
+        console.error(err);
+        updateSyncBadge(false);
+      }
+    }
+
+    function updateSyncBadge(isOnline) {
+      const badge = document.getElementById("syncBadge");
+      if (isOnline) {
+        badge.className = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>Đồng bộ trực tuyến (Firebase)';
+      } else {
+        badge.className = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span>Chế độ máy/trình duyệt này';
+      }
+    }
+
+    function voteFor(id) {
+      const target = state.candidates.find((c) => c.id === id);
+      if (!target) return;
+      target.votes = (target.votes || 0) + 1;
+      lastPoppedId = id;
+      syncStateToCloudOrLocal();
+      renderAll();
+    }
+
+    function editCandidateName(id) {
+      const target = state.candidates.find((c) => c.id === id);
+      if (!target) return;
+      const nextName = prompt("Chỉnh sửa tên học sinh:", target.name);
+      if (nextName && nextName.trim()) {
+        target.name = nextName.trim();
+        syncStateToCloudOrLocal();
+        renderAll();
+      }
+    }
+
+    function deleteCandidate(id) {
+      const target = state.candidates.find((c) => c.id === id);
+      if (!target) return;
+      if (!confirm(`Xóa "${target.name}" khỏi danh sách bình chọn?`)) return;
+      state.candidates = state.candidates.filter((c) => c.id !== id);
+      syncStateToCloudOrLocal();
+      renderAll();
+    }
+
+    function resetVotes() {
+      if (!confirm("Bạn có chắc muốn đặt lại toàn bộ lượt bình chọn về 0?")) return;
+      state.candidates = state.candidates.map((c) => ({ ...c, votes: 0 }));
+      syncStateToCloudOrLocal();
+      renderAll();
+    }
+
+    function openAddModal() {
+      document.getElementById("bulkNamesTextarea").value = "";
+      const modal = document.getElementById("addModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeAddModal() {
+      const modal = document.getElementById("addModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    function addBulkNames() {
+      const rawText = document.getElementById("bulkNamesTextarea").value;
+      const lines = rawText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+
+      if (lines.length === 0) {
+        alert("Vui lòng nhập ít nhất một tên học sinh.");
+        return;
+      }
+
+      const newItems = lines.map((name, i) => ({
+        id: "hs_" + Date.now() + "_" + i + "_" + Math.random().toString(36).slice(2, 5),
+        name,
+        votes: 0
+      }));
+
+      state.candidates.push(...newItems);
+      syncStateToCloudOrLocal();
+      closeAddModal();
+      renderAll();
+    }
+
+    function restoreDefaultList() {
+      if (!confirm("Thay thế danh sách hiện tại bằng 42 học sinh từ ảnh?")) return;
+      state = createInitialState();
+      syncStateToCloudOrLocal();
+      closeAddModal();
+      renderAll();
+    }
+
+    function openConfigModal() {
+      document.getElementById("firebaseConfigInput").value = localStorage.getItem(FB_CONFIG_KEY) || "";
+      const modal = document.getElementById("configModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeConfigModal() {
+      const modal = document.getElementById("configModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    function saveFirebaseConfig() {
+      let raw = document.getElementById("firebaseConfigInput").value.trim();
+      if (!raw) {
+        alert("Vui lòng dán cấu hình Firebase.");
+        return;
+      }
+      // Hỗ trợ dán cả đoạn const firebaseConfig = { ... };
+      const match = raw.match(/\{[\s\S]*\}/);
+      if (match) raw = match[0];
+
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed.databaseURL) {
+          alert("Cấu hình cần có trường 'databaseURL'.");
+          return;
+        }
+        localStorage.setItem(FB_CONFIG_KEY, JSON.stringify(parsed, null, 2));
+        closeConfigModal();
+        location.reload();
+      } catch (e) {
+        alert("Định dạng JSON cấu hình chưa hợp lệ. Hãy kiểm tra dấu ngoặc và dấu phẩy.");
+      }
+    }
+
+    function disconnectFirebase() {
+      localStorage.removeItem(FB_CONFIG_KEY);
+      closeConfigModal();
+      location.reload();
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderAll() {
+      const search = document.getElementById("searchInput").value.trim().toLowerCase();
+      const sort = document.getElementById("sortSelect").value;
+      const totalVotes = state.candidates.reduce((sum, c) => sum + (c.votes || 0), 0);
+
+      document.getElementById("totalCandidates").textContent = state.candidates.length;
+      document.getElementById("totalVotes").textContent = totalVotes;
+
+      let list = state.candidates.filter((c) => c.name.toLowerCase().includes(search));
+      if (sort === "votesDesc") {
+        list = [...list].sort((a, b) => (b.votes || 0) - (a.votes || 0));
+      } else if (sort === "nameAsc") {
+        list = [...list].sort((a, b) => a.name.localeCompare(b.name, "vi"));
+      }
+
+      const grid = document.getElementById("candidatesGrid");
+      if (list.length === 0) {
+        grid.innerHTML = `<div class="col-span-full bg-white p-8 rounded-xl border border-slate-200 text-center text-slate-500">Không tìm thấy thí sinh phù hợp.</div>`;
+      } else {
+        grid.innerHTML = list
+          .map((c) => {
+            const votes = c.votes || 0;
+            const percent = totalVotes > 0 ? ((votes / totalVotes) * 100).toFixed(1) : "0.0";
+            const popClass = c.id === lastPoppedId ? "vote-pop" : "";
+            return `
+              <div class="${popClass} bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:border-indigo-300 transition flex flex-col justify-between gap-3">
+                <div>
+                  <div class="flex items-start justify-between gap-2">
+                    <h3 class="font-semibold text-slate-800 text-base leading-snug">${escapeHtml(c.name)}</h3>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button onclick="editCandidateName('${c.id}')" title="Sửa tên" class="p-1 text-slate-400 hover:text-indigo-600 rounded">✎</button>
+                      <button onclick="deleteCandidate('${c.id}')" title="Xóa" class="p-1 text-slate-400 hover:text-rose-600 rounded">✕</button>
+                    </div>
+                  </div>
+                  <div class="mt-2 flex items-baseline justify-between text-xs text-slate-500">
+                    <span>Lượt bình chọn: <strong class="text-indigo-600 text-sm">${votes}</strong></span>
+                    <span>${percent}%</span>
+                  </div>
+                  <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                    <div class="h-full bg-indigo-500 rounded-full transition-all duration-300" style="width: ${percent}%"></div>
+                  </div>
+                </div>
+                <button
+                  onclick="voteFor('${c.id}')"
+                  class="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-sm font-semibold transition cursor-pointer"
+                >
+                  Bình chọn (${votes})
+                </button>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      lastPoppedId = null;
+
+      // Render bảng xếp hạng trực tiếp
+      const ranked = [...state.candidates].sort((a, b) => (b.votes || 0) - (a.votes || 0));
+      const leaderboard = document.getElementById("leaderboardList");
+      leaderboard.innerHTML = ranked
+        .map((c, idx) => {
+          const votes = c.votes || 0;
+          const percent = totalVotes > 0 ? ((votes / totalVotes) * 100).toFixed(1) : "0.0";
+          const medalColor =
+            idx === 0 ? "bg-amber-400 text-amber-950" :
+            idx === 1 ? "bg-slate-300 text-slate-800" :
+            idx === 2 ? "bg-orange-300 text-orange-950" :
+            "bg-slate-100 text-slate-600";
+
+          return `
+            <div class="p-3 rounded-xl border border-slate-100 bg-slate-50/70">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${medalColor}">${idx + 1}</span>
+                  <span class="text-sm font-medium text-slate-800 truncate">${escapeHtml(c.name)}</span>
+                </div>
+                <div class="text-right shrink-0">
+                  <span class="text-sm font-bold text-indigo-600">${votes}</span>
+                  <span class="text-xs text-slate-400 ml-1">(${percent}%)</span>
+                </div>
+              </div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-2">
+                <div class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: ${percent}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    if (channel) {
+      channel.onmessage = (event) => {
+        if (event.data && event.data.type === "STATE_UPDATE" && event.data.payload) {
+          state = event.data.payload;
+          renderAll();
+        }
+      };
+    }
+
+    window.addEventListener("storage", (e) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          state = JSON.parse(e.newValue);
+          renderAll();
+        } catch (err) {}
+      }
+    });
+
+    initFirebaseFromStorage();
+    renderAll();
+  </script>
+</body>
+</html>
